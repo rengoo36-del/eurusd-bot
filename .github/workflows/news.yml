@@ -1,0 +1,36 @@
+name: news
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TOKEN: ${{ secrets.TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          python3 - <<'EOF'
+          import os, json
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from urllib.request import Request, urlopen
+          from urllib.parse import urlencode
+
+          url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+          req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+          events = json.load(urlopen(req))
+
+          tz = ZoneInfo("Africa/El_Aaiun")
+          today = datetime.now(tz).date()
+          lines = []
+          for e in events:
+              t = datetime.fromisoformat(e["date"]).astimezone(tz)
+              if t.date() == today and e["country"] in ("USD", "EUR") and e["impact"] == "High":
+                  lines.append(f"🔴 {t:%H:%M} {e['country']} - {e['title']}")
+
+          text = "أخبار اليوم:\n" + "\n".join(lines) if lines else "ما كاين حتى خبر مهم اليوم."
+          data = urlencode({"chat_id": os.environ["CHAT_ID"], "text": text}).encode()
+          urlopen(f"https://api.telegram.org/bot{os.environ['TOKEN']}/sendMessage", data)
+          EOF
