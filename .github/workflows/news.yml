@@ -1,36 +1,76 @@
 name: news
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "30 4 * * 1-5"
+    - cron: "0 10 * * 1-5"
   workflow_dispatch:
 jobs:
   send:
     runs-on: ubuntu-latest
+    timeout-minutes: 355
     steps:
       - env:
           TOKEN: ${{ secrets.TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           python3 - <<'EOF'
-          import os, json
-          from datetime import datetime
+          import os, json, time
+          from datetime import datetime, timezone, timedelta
           from zoneinfo import ZoneInfo
           from urllib.request import Request, urlopen
           from urllib.parse import urlencode
+
+          def send(text):
+              data = urlencode({"chat_id": os.environ["CHAT_ID"], "text": text}).encode()
+              urlopen(f"https://api.telegram.org/bot{os.environ['TOKEN']}/sendMessage", data)
 
           url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
           req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
           events = json.load(urlopen(req))
 
           tz = ZoneInfo("Africa/El_Aaiun")
-          today = datetime.now(tz).date()
-          lines = []
-          for e in events:
-              t = datetime.fromisoformat(e["date"]).astimezone(tz)
-              if t.date() == today and e["country"] in ("USD", "EUR") and e["impact"] == "High":
-                  lines.append(f"🔴 {t:%H:%M} {e['country']} - {e['title']}")
+          now = datetime.now(timezone.utc)
+          manual = os.environ["MANUAL"] == "true"
+          icons = {"High": "🔴", "Medium": "🟠", "Low": "🟡", "Holiday": "⚪"}
 
-          text = "أخبار اليوم:\n" + "\n".join(lines) if lines else "ما كاين حتى خبر مهم اليوم."
-          data = urlencode({"chat_id": os.environ["CHAT_ID"], "text": text}).encode()
-          urlopen(f"https://api.telegram.org/bot{os.environ['TOKEN']}/sendMessage", data)
+          today = []
+          for e in events:
+              if e["country"] != "EUR":
+                  continue
+              t = datetime.fromisoformat(e["date"])
+              if t.astimezone(tz).date() == now.astimezone(tz).date():
+                  today.append((t, e))
+          today.sort(key=lambda x: x[0])
+
+          if manual or now.hour < 9:
+              if not today:
+                  send("🇪🇺 أخبار اليورو اليوم\nما كاين حتى خبر اقتصادي.")
+              else:
+                  high = sum(1 for _, e in today if e["impact"] == "High")
+                  lines = [f"🇪🇺 أخبار اليورو اليوم\nعدد الأخبار: {len(today)} | القوية: {high}\n"]
+                  for t, e in today:
+                      extra = ""
+                      if e.get("forecast") or e.get("previous"):
+                          extra = f" (توقع: {e.get('forecast') or '-'} | سابق: {e.get('previous') or '-'})"
+                      lines.append(f"{icons.get(e['impact'], '⚪')} {t.astimezone(tz):%H:%M} {e['title']}{extra}")
+                  send("\n".join(lines))
+
+          split = now.replace(hour=10, minute=30, second=0, microsecond=0)
+          if manual:
+              part = today
+          elif now.hour < 9:
+              part = [x for x in today if x[0] < split]
+          else:
+              part = [x for x in today if x[0] >= split]
+
+          for t, e in part:
+              if e["impact"] != "High":
+                  continue
+              wait = (t - timedelta(minutes=30) - datetime.now(timezone.utc)).total_seconds()
+              if wait < -120:
+                  continue
+              if wait > 0:
+                  time.sleep(wait)
+              send(f"⏰ بعد نص ساعة\n🔴 {t.astimezone(tz):%H:%M} {e['title']}\n(توقع: {e.get('forecast') or '-'} | سابق: {e.get('previous') or '-'})")
           EOF
