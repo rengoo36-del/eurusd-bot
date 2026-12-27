@@ -1,7 +1,7 @@
 name: Financial Economic News
 on:
   schedule:
-    - cron: "30 4 * * 1-5" # كيخدم مرة وحدة فصباح كل نهار عمل
+    - cron: "30 4 * * 1-5"
   workflow_dispatch:
 
 jobs:
@@ -22,7 +22,6 @@ jobs:
           from urllib.request import Request, urlopen
           from urllib.parse import urlencode
 
-          # إعدادات البوت والوقت
           TOKEN = os.environ["TOKEN"]
           CHAT = os.environ["CHAT_ID"]
           tz = ZoneInfo("Africa/Casablanca")
@@ -31,29 +30,30 @@ jobs:
           def send(text):
               try:
                   data = urlencode({"chat_id": CHAT, "text": text}).encode()
-                  with urlopen(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=data, timeout=15) as response:
-                      return response.read()
+                  with urlopen(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=data, timeout=15) as r:
+                      return r.read()
               except Exception as e:
                   print(f"Error sending message: {e}")
 
           def get(url):
               try:
                   req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                  with urlopen(req, timeout=15) as response:
-                      return response.read()
+                  with urlopen(req, timeout=15) as r:
+                      return r.read()
               except Exception as e:
                   print(f"Network error on {url}: {e}")
                   return b""
 
           def load():
+              content = get("https://nfs.faireconomy.media/ff_calendar_thisweek.json")
+              if not content:
+                  return []
               try:
                   import json
-                  content = get("https://nfs.faireconomy.media/ff_calendar_thisweek.json")
-                  if content:
-                      return json.loads(content)
+                  return json.loads(content)
               except Exception as e:
                   print(f"JSON parse error: {e}")
-              return []
+                  return []
 
           def ecb():
               content = get("https://www.ecb.europa.eu/rss/press.xml")
@@ -90,12 +90,9 @@ jobs:
                   s += f"\n   توقع: {f or '-'} | سابق: {p or '-'}"
               return s
 
-          print("Starting daily economic monitor...")
           now_utc = datetime.now(timezone.utc)
           data = load()
           today = []
-          
-          # تصفية أخبار اليوم وترتيبها
           for e in data:
               if wanted(e):
                   try:
@@ -104,25 +101,21 @@ jobs:
                           today.append((t, e))
                   except (KeyError, ValueError):
                       continue
-          
+
           today.sort(key=lambda x: x[0])
 
-          # إرسال ملخص الصباح
           if today:
-              msg = "📅 أخبار اليورو والدولار اليوم\n\n" + "\n".join(line(e, t) for t, e in today)
-              send(msg)
+              send("📅 أخبار اليورو والدولار اليوم\n\n" + "\n".join(line(e, t) for t, e in today))
           else:
               send("📅 ما كاين حتى خبر اقتصادي اليوم.")
 
-          # تهيئة التتبع للأخبار المصدرة والبنك المركزي
           sent = set()
           try:
               seen = {x[0] for x in ecb()}
           except Exception:
               seen = set()
-
           tick = 0
-          # مراقبة السوق حتى الساعة 16:00 UTC (ما قبل أخبار المساء الأمريكية)
+
           while datetime.now(timezone.utc).hour < 16:
               tick += 1
               if tick % 30 == 0:
@@ -130,20 +123,18 @@ jobs:
                   if new_data:
                       data = new_data
 
-              # فحص الأخبار القريبة (30 دقيقة قبل الخبر القوي)
               for e in data:
                   if e.get("country") in ("EUR", "USD") and e.get("impact") == "High":
                       try:
                           t_utc = datetime.fromisoformat(e["date"])
                           mins = (t_utc - datetime.now(timezone.utc)).total_seconds() / 60
-                          key = e.get("date', '') + e.get('title', '')
+                          key = e.get("date", "") + e.get("title", "")
                           if 0 < mins <= 30 and key not in sent:
                               sent.add(key)
                               send(f"⏰ بعد {round(mins)} دقيقة\n" + line(e, t_utc.astimezone(tz)))
                       except (KeyError, ValueError):
                           continue
 
-              # فحص أخبار البنك المركزي الأوروبي (ECB)
               if tick % 5 == 0:
                   for gid, title, link in ecb():
                       if gid not in seen:
@@ -151,5 +142,4 @@ jobs:
                           send(f"🏛 البنك المركزي الأوروبي\n{title}\n{link}")
 
               time.sleep(60)
-          print("Monitor finished for today.")
           EOF
